@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "component-cache"
+version = "0.1.0"
+description = "A lightweight electronics component inventory tracking tool"
+readme = "README.md"
+authors = [
+    { name = "Jordan Huus" }
+]
+requires-python = ">=3.8"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "pylibdmtx>=0.1.10",
+    "Pillow>=10.0.0",
+    "setuptools" # Required for pylibdmtx on python 3.12+
+]
+
+[project.scripts]
+component-cache = "component_cache.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["component_cache*"]

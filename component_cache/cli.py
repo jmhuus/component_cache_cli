@@ -1,0 +1,291 @@
+import argparse
+import json
+import csv
+import sys
+from pathlib import Path
+from typing import List, Optional
+import sqlite3
+
+from component_cache import db, scanner, diff_engine
+
+def print_table(rows: List[sqlite3.Row], headers: List[str], keys: List[str]) -> None:
+    """Helper to print a cleanly aligned text table to stdout."""
+    if not rows:
+        print("No components found.")
+        return
+
+    # Initialize column widths with header lengths
+    widths = {key: len(header) for key, header in zip(keys, headers)}
+    
+    # Update widths based on cell values
+    for row in rows:
+        for key in keys:
+            val = str(row[key] if row[key] is not None else "")
+            widths[key] = max(widths[key], len(val))
+            
+    # Format and print header
+    header_str = " | ".join(f"{headers[i]:<{widths[key]}}" for i, key in enumerate(keys))
+    print(header_str)
+    print("-+-".join("-" * widths[key] for key in keys))
+    
+    # Print rows
+    for row in rows:
+        row_str = " | ".join(f"{str(row[key] if row[key] is not None else ''):<{widths[key]}}" for key in keys)
+        print(row_str)
+
+def get_db_path(args: argparse.Namespace) -> Path:
+    """Determines DB path from CLI argument or falls back to default."""
+    if args.db:
+        return Path(args.db).resolve()
+    return db.get_default_db_path()
+
+def handle_init(args: argparse.Namespace) -> None:
+    db_path = get_db_path(args)
+    db.init_db(db_path)
+    print(f"Initialized SQLite database at: {db_path}")
+
+def handle_scan(args: argparse.Namespace) -> None:
+    if not args.raw and not args.images:
+        print("Error: Must specify either raw barcode text (--raw) or one or more image files.", file=sys.stderr)
+        sys.exit(1)
+        
+    scanned_items = []
+    
+    if args.raw:
+        print("Parsing raw barcode text...")
+        try:
+            parsed = scanner.parse_barcode_text(args.raw)
+            if parsed.get("mpn") or parsed.get("supplier_pn"):
+                scanned_items.append(parsed)
+            else:
+                print("Error: Raw barcode text could not be parsed to extract component identifier (MPN or Supplier PN).", file=sys.stderr)
+                print(f"Parsed data context: {parsed}", file=sys.stderr)
+                sys.exit(1)
+        except Exception as e:
+            print(f"Error parsing raw barcode: {e}", file=sys.stderr)
+            sys.exit(1)
+            
+    if args.images:
+        image_paths = [Path(p) for p in args.images]
+        print(f"Scanning {len(image_paths)} image(s)...")
+        try:
+            items = scanner.scan_images(image_paths)
+            scanned_items.extend(items)
+        except Exception as e:
+            print(f"Error scanning images: {e}", file=sys.stderr)
+            sys.exit(1)
+        
+    if not scanned_items:
+        print("No 2D DataMatrix barcodes detected or parsed.", file=sys.stderr)
+        sys.exit(0)
+        
+    # Consolidate duplicate parts from scans
+    consolidated = diff_engine.consolidate_scanned_items(scanned_items)
+    
+    # Write to diff file
+    output_path = Path(args.output)
+    try:
+        with open(output_path, "w") as f:
+            json.dump(consolidated, f, indent=2)
+        print(f"Successfully processed {len(scanned_items)} barcode(s) and wrote diff to {output_path}")
+        print("Use the 'diff' command to preview, edit the file to validate/refine, and run 'apply' to update inventory.")
+    except Exception as e:
+        print(f"Error writing diff file: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def handle_diff(args: argparse.Namespace) -> None:
+    diff_file = Path(args.diff_file)
+    db_path = get_db_path(args)
+    
+    if not db_path.exists():
+        print(f"Database file {db_path} does not exist. Run 'init' first.", file=sys.stderr)
+        sys.exit(1)
+        
+    try:
+        diff_data = diff_engine.load_diff_file(diff_file)
+    except Exception as e:
+        print(f"Error loading diff file: {e}", file=sys.stderr)
+        sys.exit(1)
+        
+    conn = db.get_connection(db_path)
+    try:
+        # Determine if terminal supports colors (standard output is a TTY)
+        use_color = sys.stdout.isatty()
+        preview = diff_engine.preview_diff(conn, diff_data, use_color=use_color)
+        print("=== Diff Preview ===")
+        print(preview)
+    finally:
+        conn.close()
+
+def handle_apply(args: argparse.Namespace) -> None:
+    diff_file = Path(args.diff_file)
+    db_path = get_db_path(args)
+    
+    if not db_path.exists():
+        print(f"Database file {db_path} does not exist. Run 'init' first.", file=sys.stderr)
+        sys.exit(1)
+        
+    try:
+        diff_data = diff_engine.load_diff_file(diff_file)
+    except Exception as e:
+        print(f"Error loading/validating diff file: {e}", file=sys.stderr)
+        sys.exit(1)
+        
+    conn = db.get_connection(db_path)
+    try:
+        updated, added = diff_engine.apply_diff(conn, diff_data)
+        print(f"Successfully applied diff file: {diff_file}")
+        print(f" - Components updated/modified: {updated}")
+        print(f" - New components added: {added}")
+    except Exception as e:
+        print(f"Transaction failed, database changes rolled back. Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        conn.close()
+
+def handle_list(args: argparse.Namespace) -> None:
+    db_path = get_db_path(args)
+    
+    if not db_path.exists():
+        print(f"Database file {db_path} does not exist. Run 'init' first.", file=sys.stderr)
+        sys.exit(1)
+        
+    conn = db.get_connection(db_path)
+    try:
+        components = db.list_components(conn, args.search)
+        
+        if args.format == "json":
+            # Convert list of rows to dictionary list
+            dict_list = [dict(row) for row in components]
+            print(json.dumps(dict_list, indent=2))
+        elif args.format == "csv":
+            writer = csv.writer(sys.stdout)
+            if components:
+                writer.writerow(components[0].keys())
+                for row in components:
+                    writer.writerow(row)
+        else: # table
+            headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Quantity", "Location"]
+            keys = ["id", "mpn", "supplier_pn", "manufacturer", "description", "quantity", "location"]
+            print_table(components, headers, keys)
+    finally:
+        conn.close()
+
+def handle_manual(args: argparse.Namespace) -> None:
+    if not args.mpn and not args.spn:
+        print("Error: Must specify at least Manufacturer Part Number (--mpn) or Supplier Part Number (--spn).", file=sys.stderr)
+        sys.exit(1)
+        
+    diff_item = {
+        "action": args.action,
+        "mpn": args.mpn or "",
+        "supplier_pn": args.spn or "",
+    }
+    
+    if args.action in ("increment", "decrement", "set"):
+        diff_item["quantity"] = args.qty
+        
+    # Only add other metadata fields if provided or if they are relevant
+    if args.action in ("increment", "set"):
+        diff_item["manufacturer"] = args.mfr or ""
+        diff_item["description"] = args.desc or ""
+        diff_item["location"] = args.loc or ""
+        
+    diff_data = [diff_item]
+    output_path = Path(args.output)
+    
+    try:
+        # Check if the output file already exists. If it does, we can offer to append or overwrite.
+        # For simplicity, we write a single-item array, but if we can append, it's cool.
+        # Let's just overwrite for now as specified in the command.
+        with open(output_path, "w") as f:
+            json.dump(diff_data, f, indent=2)
+        print(f"Wrote manual change to diff file: {output_path}")
+        print("Use 'diff' to preview and 'apply' to commit this change.")
+    except Exception as e:
+        print(f"Error writing diff file: {e}", file=sys.stderr)
+        sys.exit(1)
+
+def handle_webcam_scan(args: argparse.Namespace) -> None:
+    output_path = Path(args.output)
+    try:
+        diff_data = scanner.scan_from_webcam(output_path)
+        if diff_data:
+            print(f"Successfully scanned 2D barcode and saved diff to: {output_path}")
+            print("Use the 'diff' command to preview, edit/validate, and run 'apply' to update inventory.")
+        else:
+            print("Webcam scan did not yield a valid barcode.")
+    except Exception as e:
+        print(f"Error executing webcam scan: {e}", file=sys.stderr)
+        sys.exit(1)
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Component Cache - Lightweight electronics inventory manager using 2D barcode scans and diffs."
+    )
+    parser.add_argument(
+        "--db",
+        help="Path to SQLite database file. Defaults to 'inventory.db' in the project root."
+    )
+    
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    
+    # init
+    subparsers.add_parser("init", help="Initialize the SQLite database file and tables.")
+    
+    # scan
+    scan_parser = subparsers.add_parser("scan", help="Scan DataMatrix codes from images or raw barcode text and generate a diff file.")
+    scan_parser.add_argument("images", nargs="*", default=[], help="Paths to one or more image files containing 2D barcodes.")
+    scan_parser.add_argument("-r", "--raw", help="Raw barcode text to parse directly instead of scanning an image.")
+    scan_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
+
+    
+    # diff
+    diff_parser = subparsers.add_parser("diff", help="Preview the changes represented in a diff file against the database.")
+    diff_parser.add_argument("diff_file", help="Path to the diff JSON file.")
+    
+    # apply
+    apply_parser = subparsers.add_parser("apply", help="Apply a validated diff file to the database inside a transaction.")
+    apply_parser.add_argument("diff_file", help="Path to the diff JSON file.")
+    
+    # list
+    list_parser = subparsers.add_parser("list", help="List all components in the inventory database.")
+    list_parser.add_argument("-s", "--search", help="Search term to filter components (searches MPN, Supplier PN, Manufacturer, Description, Location).")
+    list_parser.add_argument("-f", "--format", choices=["table", "json", "csv"], default="table", help="Output format (default: table).")
+    
+    # manual
+    manual_parser = subparsers.add_parser("manual", help="Create a diff file manually for a component operation.")
+    manual_parser.add_argument("action", choices=["increment", "decrement", "set", "delete"], help="Operation to perform.")
+    manual_parser.add_argument("-m", "--mpn", help="Manufacturer Part Number (MPN).")
+    manual_parser.add_argument("-s", "--spn", help="Supplier/Distributor Part Number (e.g. Digi-Key Part Number).")
+    manual_parser.add_argument("-q", "--qty", type=int, default=1, help="Quantity for increment, decrement, or set actions (default: 1).")
+    manual_parser.add_argument("-f", "--mfr", help="Manufacturer name.")
+    manual_parser.add_argument("-d", "--desc", help="Description of the component.")
+    manual_parser.add_argument("-l", "--loc", help="Storage location (e.g., bin or drawer).")
+    manual_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
+    
+    # webcam-scan
+    webcam_parser = subparsers.add_parser("webcam-scan", help="Open a live webcam feed to automatically detect and scan a 2D DataMatrix code.")
+    webcam_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
+    
+    args = parser.parse_args()
+    
+    # Dispatch
+    if args.command == "init":
+        handle_init(args)
+    elif args.command == "scan":
+        handle_scan(args)
+    elif args.command == "diff":
+        handle_diff(args)
+    elif args.command == "apply":
+        handle_apply(args)
+    elif args.command == "list":
+        handle_list(args)
+    elif args.command == "manual":
+        handle_manual(args)
+    elif args.command == "webcam-scan":
+        handle_webcam_scan(args)
+
+if __name__ == "__main__":
+    main()
