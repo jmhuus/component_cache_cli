@@ -17,6 +17,16 @@ It manages the inventory locally using **SQLite** and operates through a **"diff
 
 ---
 
+## Hardware Scanner Support
+
+This tool was designed and tested using the **Eyoyo EYH2 2D Barcode Scanner**:
+
+<img src="eyoyo_eyh2_2d_bar_code_scanner.jpg" alt="Eyoyo EYH2 Barcode Scanner" width="300"/>
+
+However, there are many other options on the market. As long as a scanner explicitly provides **2D DataMatrix support** and acts as a standard USB keyboard emulator, it will work perfectly with Component Cache.
+
+---
+
 ## Quick Start & Installation
 
 ### 1. Set Up Environment
