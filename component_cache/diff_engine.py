@@ -17,6 +17,24 @@ def colorize(text: str, color_code: str, use_color: bool = True) -> str:
         return f"{color_code}{text}{COLOR_RESET}"
     return text
 
+def categorize_component(desc: str) -> str:
+    desc = desc.lower() if desc else ""
+    if 'capacitor' in desc: return 'Capacitor'
+    if 'resistor' in desc or 'thermistor' in desc: return 'Resistor'
+    if 'inductor' in desc or 'choke' in desc: return 'Inductor'
+    if 'led' in desc or 'emitter' in desc: return 'LED'
+    if 'diode' in desc or 'rectifier' in desc: return 'Diode'
+    if 'transistor' in desc or 'n-channel' in desc or 'p-channel' in desc or 'mosfet' in desc: return 'Transistor'
+    if 'connector' in desc or 'header' in desc or 'receptacle' in desc or 'housing' in desc or 'contact' in desc or 'plug' in desc: return 'Connector'
+    if 'switch' in desc or 'pushbutton' in desc: return 'Switch'
+    if 'display' in desc or 'lcd' in desc or 'oled' in desc: return 'Display'
+    if 'crystal' in desc or 'oscillator' in desc: return 'Oscillator'
+    if 'sensor' in desc: return 'Sensor'
+    if 'jumper' in desc or 'awg' in desc or 'wire' in desc or 'cable' in desc: return 'Cable'
+    if 'module' in desc or 'converter' in desc: return 'Module'
+    if 'ic ' in desc or ' ic' in desc or 'microcontroller' in desc or 'regulator' in desc or 'buffer' in desc or 'translator' in desc or 'qfn' in desc or 'soic' in desc or 'tssop' in desc or 'lqfp' in desc: return 'IC'
+    return 'Other'
+
 def consolidate_scanned_items(scanned_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Consolidates scanned items that have the same MPN or Supplier Part Number.
@@ -42,12 +60,35 @@ def consolidate_scanned_items(scanned_items: List[Dict[str, Any]]) -> List[Dict[
         if match_key is None:
             # Create a new entry
             key = (mpn, supplier_pn)
+            
+            mfr = item.get("manufacturer") or ""
+            desc = item.get("description") or ""
+            
+            if not mfr or not desc:
+                search_term = mpn or supplier_pn
+                if search_term:
+                    try:
+                        from component_cache.digikey_api import get_product_details
+                        print(f"Fetching details for {search_term} from DigiKey API...")
+                        api_details = get_product_details(search_term)
+                        if api_details:
+                            mfr = mfr or api_details.get("manufacturer", "")
+                            desc = desc or api_details.get("description", "")
+                    except Exception as e:
+                        import sys
+                        print(f"DigiKey lookup failed for {search_term}: {e}", file=sys.stderr)
+
+            comp_type = item.get("type") or ""
+            if not comp_type and desc:
+                comp_type = categorize_component(desc)
+
             consolidated[key] = {
                 "action": "increment",
                 "mpn": mpn or "",
                 "supplier_pn": supplier_pn or "",
-                "manufacturer": item.get("manufacturer") or "",
-                "description": item.get("description") or "",
+                "manufacturer": mfr,
+                "description": desc,
+                "type": comp_type,
                 "quantity": qty,
                 "location": item.get("location") or ""
             }
@@ -56,8 +97,8 @@ def consolidate_scanned_items(scanned_items: List[Dict[str, Any]]) -> List[Dict[
             existing = consolidated[match_key]
             existing["quantity"] += qty
             # Update missing fields if available
-            for field in ["manufacturer", "description", "location"]:
-                if not existing[field] and item.get(field):
+            for field in ["manufacturer", "description", "location", "type"]:
+                if not existing.get(field) and item.get(field):
                     existing[field] = item.get(field)
             # Fill in MPN or supplier PN if one was missing
             if not existing["mpn"] and mpn:
@@ -145,7 +186,7 @@ def preview_diff(conn: sqlite3.Connection, diff_data: List[Dict[str, Any]], use_
         # Format the identifiers
         desc = item.get("description", "")
         if not desc and comp:
-            desc = comp.get("description", "")
+            desc = comp["description"] if comp["description"] is not None else ""
             
         part_str = f"MPN: {mpn or '[None]'}"
         if spn:
@@ -177,17 +218,17 @@ def preview_diff(conn: sqlite3.Connection, diff_data: List[Dict[str, Any]], use_
                 
                 # Check for field updates
                 field_changes = []
-                for field in ["manufacturer", "description", "location"]:
+                for field in ["manufacturer", "description", "location", "type"]:
                     val = item.get(field, "")
-                    if val and comp[field] != val:
-                        field_changes.append(f"  {field.capitalize()}: '{comp[field] or ''}' -> '{val}'")
+                    if val and comp.get(field) != val:
+                        field_changes.append(f"  {field.capitalize()}: '{comp.get(field) or ''}' -> '{val}'")
                 if field_changes:
                     lines.append(colorize("  Field updates:", COLOR_BOLD, use_color))
                     lines.extend(field_changes)
             else:
                 lines.append(colorize(f"+ ADD NEW {part_str}", COLOR_GREEN, use_color))
                 lines.append(colorize(f"  Quantity: 0 -> {qty}", COLOR_GREEN, use_color))
-                for field in ["manufacturer", "description", "location"]:
+                for field in ["manufacturer", "description", "location", "type"]:
                     val = item.get(field)
                     if val:
                         lines.append(f"  {field.capitalize()}: '{val}'")
@@ -199,17 +240,17 @@ def preview_diff(conn: sqlite3.Connection, diff_data: List[Dict[str, Any]], use_
                     lines.append(colorize(f"  Quantity: {prev_qty} -> {qty} (Override)", COLOR_YELLOW, use_color))
                 
                 field_changes = []
-                for field in ["manufacturer", "description", "location"]:
+                for field in ["manufacturer", "description", "location", "type"]:
                     val = item.get(field, "")
-                    if val and comp[field] != val:
-                        field_changes.append(f"  {field.capitalize()}: '{comp[field] or ''}' -> '{val}'")
+                    if val and comp.get(field) != val:
+                        field_changes.append(f"  {field.capitalize()}: '{comp.get(field) or ''}' -> '{val}'")
                 if field_changes:
                     lines.append(colorize("  Field updates:", COLOR_BOLD, use_color))
                     lines.extend(field_changes)
             else:
                 lines.append(colorize(f"+ ADD NEW {part_str} (via Set)", COLOR_GREEN, use_color))
                 lines.append(colorize(f"  Quantity: 0 -> {qty}", COLOR_GREEN, use_color))
-                for field in ["manufacturer", "description", "location"]:
+                for field in ["manufacturer", "description", "location", "type"]:
                     val = item.get(field)
                     if val:
                         lines.append(f"  {field.capitalize()}: '{val}'")
@@ -290,7 +331,7 @@ def apply_diff(conn: sqlite3.Connection, diff_data: List[Dict[str, Any]]) -> Tup
                 update_fields = {"quantity": new_qty}
                 
                 # Check other fields; update if they are provided and non-empty in the diff
-                for field in ["manufacturer", "description", "location"]:
+                for field in ["manufacturer", "description", "location", "type"]:
                     val = item.get(field)
                     if val and val.strip():
                         update_fields[field] = val.strip()
@@ -322,6 +363,7 @@ def apply_diff(conn: sqlite3.Connection, diff_data: List[Dict[str, Any]]) -> Tup
                         supplier_pn=spn if spn else None,
                         manufacturer=item.get("manufacturer"),
                         description=item.get("description"),
+                        type=item.get("type"),
                         quantity=qty,
                         location=item.get("location")
                     )

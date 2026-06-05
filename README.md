@@ -9,8 +9,8 @@ It manages the inventory locally using **SQLite** and operates through a **"diff
 ## Key Features
 
 1. **SQLite Database**: A local, single-file inventory database (`inventory.db`) stored right in your project root, allowing for easy backup, inspection, and queries.
-2. **Modular Barcode Scanner**: Decodes 2D DataMatrix barcodes on component bags (utilizing the open-source `zxing-cpp` engine) and automatically parses ECIA/ANSI MH10.8.2 data identifiers (Part Number, Quantity, Lot Code, etc.).
-3. **Consolidation**: Scans of duplicate parts are consolidated automatically.
+2. **Modular Barcode Scanner**: Parses 2D DataMatrix barcode inputs from USB hardware scanners or images, and automatically extracts ECIA/ANSI MH10.8.2 data identifiers (Part Number, Quantity, Lot Code, etc.).
+3. **DigiKey API Integration & Auto-Categorization**: Missing product descriptions and manufacturer names are fetched automatically from the DigiKey API. Components are then smartly auto-categorized into `types` (e.g., Capacitor, Resistor, IC).
 4. **Diff File Workflow**: Every inventory change (additions, updates, increments, decrements, deletions) generates a readable JSON "diff file". Users can validate, modify, or enrich details (like description or physical bin location) before applying changes to the database.
 5. **Git-like Visual Preview**: Preview changes in the terminal with colored indicators (`+` for additions, `~` for changes, `-` for deletions) showing a clear before-and-after state of quantities and fields.
 6. **Robust History Log**: Every applied change is logged inside a database transaction to an audit history table.
@@ -29,6 +29,14 @@ source .venv/bin/activate
 
 # Install the package in editable mode
 pip install -e .
+
+# Configure API Credentials (Required for DigiKey product lookups)
+# Place your DigiKey API Client ID and Secret in these hidden files:
+echo "YOUR_CLIENT_ID" > .digikey_client_id
+echo "YOUR_CLIENT_SECRET" > .digikey_client_secret
+
+# Run the setup script to load credentials and aliases
+source setup_env.sh
 ```
 
 ### 2. Initialize Database
@@ -53,14 +61,14 @@ Scans one or more image files containing 2D DataMatrix barcodes. Decodes them an
   component-cache scan bag_label_1.png bag_label_2.jpg -o my_diff.json
   ```
 
-### `component-cache webcam-scan [-o diff.json]`
-Opens a live webcam preview window displaying the camera feed. 
-* It guides the user to align the barcode and renders instructions on screen.
-* When a 2D DataMatrix barcode is detected, it draws a green bounding polygon over the barcode, displays the part details, pauses to let the user see the match, and automatically saves the parsed details to `diff.json` and closes the window.
-* You can press `q` or `ESC` in the camera feed window to cancel at any time.
+### `component-cache usb-scan [-o diff.json]`
+Waits for input from a handheld USB 2D barcode scanner acting as a keyboard emulator.
+* Simply run the command, point your scanner at the 2D DataMatrix barcode, and pull the trigger.
+* The script loops infinitely, allowing you to scan multiple components sequentially. Press `Enter` on an empty prompt to finish.
+* It automatically captures the text securely, fetches missing details from DigiKey, and continuously saves the consolidated list to `diff.json`.
 * **Example**:
   ```bash
-  component-cache webcam-scan -o scan_diff.json
+  component-cache usb-scan -o scan_diff.json
   ```
 
 ### `component-cache diff <diff_file>`
@@ -73,7 +81,7 @@ Displays a terminal preview showing exactly what changes the diff file will appl
 Applies the diff file to the SQLite database inside a safe transaction (if one operation fails, all changes are rolled back). Adds a history entry for each changed item.
 
 ### `component-cache list [--search <term>] [--format table|json|csv]`
-Lists all components in the inventory database.
+Lists all components in the inventory database. The default table view groups components cleanly by `Type`, and sorts them by `Location` and `Quantity`.
 * **Filter by search term**: searches across MPN, supplier part number, manufacturer, description, and location.
 * **Output formats**: table (default), JSON, or CSV.
 * **Example**:

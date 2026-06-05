@@ -16,6 +16,22 @@ def parse_barcode_text(raw_text: str) -> Dict[str, Any]:
     """
     text = raw_text.strip()
     
+    # 0. Sanitize USB Keyboard Emulator Escape Sequences
+    # Handheld scanners often map RS/GS to F-keys (F8, F9, F10) or arrows.
+    # In terminal input, these appear as ANSI escape sequences or literal caret notation.
+    escape_mappings = {
+        '\x1b[20~': '\x1e', # F9 -> RS
+        '^[[20~': '\x1e',
+        '\x1b[19~': '\x1d', # F8 -> GS
+        '^[[19~': '\x1d',
+        '\x1b[21~': '\x1e', # F10 -> RS
+        '^[[21~': '\x1e',
+        '\x1b[A': '\x04',   # Up Arrow -> EOT
+        '^[[A': '\x04',
+    }
+    for esc, ctrl in escape_mappings.items():
+        text = text.replace(esc, ctrl)
+    
     # 1. Strip standard headers
     # RS = \x1e, GS = \x1d
     headers = [
@@ -215,131 +231,85 @@ def scan_images(image_paths: List[Path]) -> List[Dict[str, Any]]:
         all_results.extend(results)
     return all_results
 
-def scan_from_webcam(output_path: Path) -> Optional[List[Dict[str, Any]]]:
+def scan_from_usb(output_path: Path) -> Optional[List[Dict[str, Any]]]:
     """
-    Opens the default webcam (/dev/video0), displays the video feed in a window,
-    automatically detects the 2D DataMatrix barcode, and writes a consolidated diff file.
+    Waits for input from a USB barcode scanner (acting as a keyboard emulator),
+    automatically detects the 2D DataMatrix barcode text, and writes a consolidated diff file.
+    Supports continuous scanning until the user presses Enter on an empty line.
     """
-    import cv2
-    import numpy as np
+    print("USB Scanner Mode")
+    print("Position the 2D DataMatrix barcode and click the scanner trigger.")
+    print("Scan multiple items continuously. Press Enter on an empty line when finished.")
+    print("Waiting for input... (Press Ctrl+C to cancel)\n")
     
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        raise RuntimeError("Could not open camera on /dev/video0")
-        
-    # Request higher resolution (1920x1080 or 1280x720) to capture fine details
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    all_scanned_items = []
     
-    # Read back actual configured resolution
-    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    print(f"Webcam resolution configured to: {w}x{h}")
-    
-    print("Webcam opened. Position the 2D DataMatrix barcode in front of the camera.")
-    print("Press 'q' or 'ESC' in the window to quit.")
-    
-    detected_data = None
-    
-    try:
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                print("Failed to read frame from webcam.")
-                break
-                
-            h, w_img = frame.shape[:2]
-            box_size = 500
-            x1 = max(0, (w_img - box_size) // 2)
-            y1 = max(0, (h - box_size) // 2)
-            x2 = min(w_img, x1 + box_size)
-            y2 = min(h, y1 + box_size)
-            
-            # Crop the frame for much faster processing
-            crop = frame[y1:y2, x1:x2]
-            gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-            
-            # Evaluate Focus (Crispness) via Laplacian variance
-            focus_measure = cv2.Laplacian(gray_crop, cv2.CV_64F).var()
-            is_crisp = focus_measure > 100  # Threshold for "crisp" image
-            
-            # Draw target box and focus metric
-            box_color = (0, 255, 0) if is_crisp else (0, 0, 255)
-            cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
-            cv2.putText(frame, f"Focus: {focus_measure:.0f}", (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, box_color, 2)
-            
-            # Overlay instructions
-            cv2.putText(frame, "Position DataMatrix inside box & hold still", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-            cv2.putText(frame, "Press 'SPACE' to force capture", (10, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-            cv2.putText(frame, "Press 'q' or 'ESC' to cancel", (10, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+    import getpass
+    while True:
+        try:
+            # We use getpass to hide the raw barcode string. This prevents the scanner's 
+            # control characters (like Home/Up Arrow) from visually glitching the terminal!
+            raw_text = getpass.getpass("Scanner input (or press Enter to finish): ")
+        except KeyboardInterrupt:
+            print("\nUSB scan cancelled by user.")
+            return None
+        except EOFError:
+            print("\nEOF received.")
+            break
 
-            cv2.imshow("Component Cache - Webcam Scanner", frame)
+        if not raw_text.strip():
+            print("\nFinished scanning session.")
+            break
+
+        parsed = parse_barcode_text(raw_text)
+        if parsed.get("mpn") or parsed.get("supplier_pn"):
+            detected_data = parsed
             
-            # Check for user cancellation or manual capture
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord('q') or key == 27:
-                print("Webcam scan cancelled by user.")
-                break
-            manual_capture = (key == ord(' '))
+            # Make sure quantity defaults to 1 if not parsed
+            if "quantity" not in detected_data or not detected_data["quantity"]:
+                detected_data["quantity"] = 1
                 
-            # If the image is crisp, we do a very fast (50ms) check for an ECC 200 DataMatrix
-            fast_barcodes = []
-            if is_crisp and not manual_capture:
-                fast_barcodes = dmtx_decode(gray_crop, timeout=100, max_count=1)
-                
-            if fast_barcodes or manual_capture:
-                # We found something or the user manually forced a capture!
-                if manual_capture:
-                    print("Manual capture triggered! Processing high-res capture...")
-                else:
-                    print("Barcode detected! Processing high-res capture...")
-                    cv2.putText(frame, "CAPTURED! Processing...", (x1, y1 + box_size // 2), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 3)
-                    cv2.imshow("Component Cache - Webcam Scanner", frame)
-                    cv2.waitKey(10)  # flush the display
-                    
-                    # Robust decode (no tight timeout constraints)
-                    barcodes = dmtx_decode(crop)
-                    if not barcodes:
-                        barcodes = dmtx_decode(gray_crop)
-                    if not barcodes:
-                        _, thresh = cv2.threshold(gray_crop, 128, 255, cv2.THRESH_BINARY)
-                        barcodes = dmtx_decode(thresh)
+            all_scanned_items.append(detected_data)
+            
+            # Fetch from DigiKey immediately to show the user what they just scanned
+            mfr = detected_data.get("manufacturer") or ""
+            desc = detected_data.get("description") or ""
+            mpn = detected_data.get("mpn")
+            spn = detected_data.get("supplier_pn")
+            
+            if not mfr or not desc:
+                search_term = mpn or spn
+                if search_term:
+                    try:
+                        from component_cache.digikey_api import get_product_details
+                        api_details = get_product_details(search_term)
+                        if api_details:
+                            if not mfr:
+                                detected_data["manufacturer"] = api_details.get("manufacturer", "")
+                            if not desc:
+                                detected_data["description"] = api_details.get("description", "")
+                    except Exception:
+                        pass # Silently fail on preview; diff_engine will catch it if needed
                         
-                    if barcodes:
-                        barcode = barcodes[0]
-                        raw_text = barcode.data.decode('utf-8', errors='ignore')
-                        parsed = parse_barcode_text(raw_text)
-                        if parsed.get("mpn") or parsed.get("supplier_pn"):
-                            detected_data = parsed
-                            print(f"Success: Found {detected_data.get('mpn')}")
-                            # Hold on the success frame briefly
-                            cv2.putText(frame, f"FOUND: {detected_data.get('mpn') or detected_data.get('supplier_pn')}", (x1, y1 - 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
-                            cv2.imshow("Component Cache - Webcam Scanner", frame)
-                            cv2.waitKey(1500)
-                            break
-
-    finally:
-        cap.release()
-        cv2.destroyAllWindows()
-        # Yield time to let window close completely
-        for _ in range(5):
-            cv2.waitKey(1)
+            # Show summary of this scan
+            display_mpn = detected_data.get("mpn") or detected_data.get("supplier_pn")
+            display_desc = detected_data.get("description", "No description")
+            display_mfr = detected_data.get("manufacturer", "No manufacturer")
+            print(f" -> \033[92mScanned:\033[0m {display_mpn} | {display_mfr} - {display_desc}")
+            print(f" -> Current session total scans: {len(all_scanned_items)}\n")
+        else:
+            print(f"Barcode decoded, but no MPN or Supplier PN found! Raw data: {raw_text}\n")
             
-    if detected_data:
-        # Consolidate and format as a list of changes (diff file format)
-        consolidated = [{
-            "action": "increment",
-            "mpn": detected_data.get("mpn") or "",
-            "supplier_pn": detected_data.get("supplier_pn") or "",
-            "manufacturer": detected_data.get("manufacturer") or "",
-            "description": detected_data.get("description") or "",
-            "quantity": detected_data.get("quantity", 1),
-            "location": ""
-        }]
+    if not all_scanned_items:
+        print("No items scanned.")
+        return None
         
-        # Save output to diff file
-        with open(output_path, "w") as f:
-            json.dump(consolidated, f, indent=2)
-        return consolidated
+    print(f"\nConsolidating {len(all_scanned_items)} scanned item(s)...")
+    from component_cache import diff_engine
+    consolidated = diff_engine.consolidate_scanned_items(all_scanned_items)
+    
+    # Save output to diff file
+    with open(output_path, "w") as f:
+        json.dump(consolidated, f, indent=2)
         
-    return None
+    return consolidated

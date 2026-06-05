@@ -4,3 +4,7 @@ __pycache__/
 *.db
 *.json
 .pytest_cache/
+
+# Credentials
+.digikey_client_id
+.digikey_client_secret

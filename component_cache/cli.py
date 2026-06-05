@@ -39,6 +39,23 @@ def get_db_path(args: argparse.Namespace) -> Path:
         return Path(args.db).resolve()
     return db.get_default_db_path()
 
+def handle_status(args: argparse.Namespace) -> None:
+    db_path = get_db_path(args)
+    if db_path.exists():
+        print(f"Database exists at: {db_path}")
+        try:
+            conn = db.get_connection(db_path)
+            cursor = conn.execute("SELECT COUNT(*) FROM components;")
+            count = cursor.fetchone()[0]
+            print(f"Status: OK (Found {count} component(s) in the database)")
+            conn.close()
+        except Exception as e:
+            print(f"Status: Database file exists but could not be read. ({e})")
+    else:
+        print(f"Database does NOT exist at: {db_path}")
+        print("Run 'init' to create it.")
+        sys.exit(1)
+
 def handle_init(args: argparse.Namespace) -> None:
     db_path = get_db_path(args)
     db.init_db(db_path)
@@ -166,8 +183,8 @@ def handle_list(args: argparse.Namespace) -> None:
                 for row in components:
                     writer.writerow(row)
         else: # table
-            headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Quantity", "Location"]
-            keys = ["id", "mpn", "supplier_pn", "manufacturer", "description", "quantity", "location"]
+            headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Type", "Quantity", "Location"]
+            keys = ["id", "mpn", "supplier_pn", "manufacturer", "description", "type", "quantity", "location"]
             print_table(components, headers, keys)
     finally:
         conn.close()
@@ -190,6 +207,7 @@ def handle_manual(args: argparse.Namespace) -> None:
     if args.action in ("increment", "set"):
         diff_item["manufacturer"] = args.mfr or ""
         diff_item["description"] = args.desc or ""
+        diff_item["type"] = args.type or ""
         diff_item["location"] = args.loc or ""
         
     diff_data = [diff_item]
@@ -207,17 +225,17 @@ def handle_manual(args: argparse.Namespace) -> None:
         print(f"Error writing diff file: {e}", file=sys.stderr)
         sys.exit(1)
 
-def handle_webcam_scan(args: argparse.Namespace) -> None:
+def handle_usb_scan(args: argparse.Namespace) -> None:
     output_path = Path(args.output)
     try:
-        diff_data = scanner.scan_from_webcam(output_path)
+        diff_data = scanner.scan_from_usb(output_path)
         if diff_data:
             print(f"Successfully scanned 2D barcode and saved diff to: {output_path}")
             print("Use the 'diff' command to preview, edit/validate, and run 'apply' to update inventory.")
         else:
-            print("Webcam scan did not yield a valid barcode.")
+            print("USB scan did not yield a valid barcode.")
     except Exception as e:
-        print(f"Error executing webcam scan: {e}", file=sys.stderr)
+        print(f"Error executing USB scan: {e}", file=sys.stderr)
         sys.exit(1)
 
 def main() -> None:
@@ -233,6 +251,9 @@ def main() -> None:
     
     # init
     subparsers.add_parser("init", help="Initialize the SQLite database file and tables.")
+    
+    # status
+    subparsers.add_parser("status", help="Check if the database exists and view its status.")
     
     # scan
     scan_parser = subparsers.add_parser("scan", help="Scan DataMatrix codes from images or raw barcode text and generate a diff file.")
@@ -262,18 +283,21 @@ def main() -> None:
     manual_parser.add_argument("-q", "--qty", type=int, default=1, help="Quantity for increment, decrement, or set actions (default: 1).")
     manual_parser.add_argument("-f", "--mfr", help="Manufacturer name.")
     manual_parser.add_argument("-d", "--desc", help="Description of the component.")
+    manual_parser.add_argument("-t", "--type", help="Component type (e.g. Capacitor, Resistor).")
     manual_parser.add_argument("-l", "--loc", help="Storage location (e.g., bin or drawer).")
     manual_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
     
-    # webcam-scan
-    webcam_parser = subparsers.add_parser("webcam-scan", help="Open a live webcam feed to automatically detect and scan a 2D DataMatrix code.")
-    webcam_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
+    # usb-scan
+    usb_parser = subparsers.add_parser("usb-scan", help="Wait for input from a USB handheld 2D DataMatrix barcode scanner.")
+    usb_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
     
     args = parser.parse_args()
     
     # Dispatch
     if args.command == "init":
         handle_init(args)
+    elif args.command == "status":
+        handle_status(args)
     elif args.command == "scan":
         handle_scan(args)
     elif args.command == "diff":
@@ -284,8 +308,8 @@ def main() -> None:
         handle_list(args)
     elif args.command == "manual":
         handle_manual(args)
-    elif args.command == "webcam-scan":
-        handle_webcam_scan(args)
+    elif args.command == "usb-scan":
+        handle_usb_scan(args)
 
 if __name__ == "__main__":
     main()

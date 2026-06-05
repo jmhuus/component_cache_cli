@@ -35,6 +35,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                     supplier_pn TEXT,
                     manufacturer TEXT,
                     description TEXT,
+                    type TEXT,
                     quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
                     location TEXT,
                     date_added TEXT NOT NULL,
@@ -97,6 +98,7 @@ def insert_component(
     supplier_pn: Optional[str],
     manufacturer: Optional[str],
     description: Optional[str],
+    type: Optional[str],
     quantity: int,
     location: Optional[str]
 ) -> int:
@@ -105,14 +107,15 @@ def insert_component(
     cursor = conn.execute(
         """
         INSERT INTO components (
-            mpn, supplier_pn, manufacturer, description, quantity, location, date_added, date_updated
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            mpn, supplier_pn, manufacturer, description, type, quantity, location, date_added, date_updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             mpn.strip() if mpn else None,
             supplier_pn.strip() if supplier_pn else None,
             manufacturer.strip() if manufacturer else None,
             description.strip() if description else None,
+            type.strip() if type else None,
             quantity,
             location.strip() if location else None,
             now,
@@ -190,11 +193,11 @@ def list_components(
                OR manufacturer LIKE ? 
                OR description LIKE ? 
                OR location LIKE ?
-            ORDER BY mpn ASC;
+            ORDER BY type ASC, location ASC, quantity ASC;
             """,
             (term, term, term, term, term)
         )
     else:
-        cursor = conn.execute("SELECT * FROM components ORDER BY mpn ASC;")
+        cursor = conn.execute("SELECT * FROM components ORDER BY type ASC, location ASC, quantity ASC;")
     
     return cursor.fetchall()

@@ -19,6 +19,7 @@ classifiers = [
 dependencies = [
     "pylibdmtx>=0.1.10",
     "Pillow>=10.0.0",
+    "requests",
     "setuptools" # Required for pylibdmtx on python 3.12+
 ]
 
