@@ -42,7 +42,21 @@ source setup_env.sh
 ### 2. Initialize Database
 Create your local database file (`inventory.db`) and structure:
 ```bash
-component-cache init
+cc init
+```
+
+### 3. Basic Workflow Example
+Once initialized, you can easily scan barcodes to update your inventory in a quick 3-step process:
+
+```bash
+# 1. Scan parts with your USB scanner (press Enter to finish scanning)
+cc usb-scan
+
+# 2. Preview the changes that will be applied
+cc diff diff.json
+
+# 3. Apply the changes safely to the database
+cc apply diff.json
 ```
 
 ---
@@ -51,45 +65,45 @@ component-cache init
 
 Component Cache exposes a CLI with the following commands:
 
-### `component-cache init`
+### `cc init`
 Creates the SQLite `inventory.db` database and runs migrations to set up the `components` and `inventory_history` tables.
 
-### `component-cache scan <image_paths>... [-o diff.json]`
+### `cc scan <image_paths>... [-o diff.json]`
 Scans one or more image files containing 2D DataMatrix barcodes. Decodes them and outputs a consolidated diff file.
 * **Example**:
   ```bash
-  component-cache scan bag_label_1.png bag_label_2.jpg -o my_diff.json
+  cc scan bag_label_1.png bag_label_2.jpg -o my_diff.json
   ```
 
-### `component-cache usb-scan [-o diff.json]`
+### `cc usb-scan [-o diff.json]`
 Waits for input from a handheld USB 2D barcode scanner acting as a keyboard emulator.
 * Simply run the command, point your scanner at the 2D DataMatrix barcode, and pull the trigger.
 * The script loops infinitely, allowing you to scan multiple components sequentially. Press `Enter` on an empty prompt to finish.
 * It automatically captures the text securely, fetches missing details from DigiKey, and continuously saves the consolidated list to `diff.json`.
 * **Example**:
   ```bash
-  component-cache usb-scan -o scan_diff.json
+  cc usb-scan -o scan_diff.json
   ```
 
-### `component-cache diff <diff_file>`
+### `cc diff <diff_file>`
 Displays a terminal preview showing exactly what changes the diff file will apply to your inventory database. 
 * Green lines represent new components to add or positive quantity additions.
 * Yellow lines show updates to existing components (e.g. quantity changes, location changes, description updates).
 * Red lines represent deletions.
 
-### `component-cache apply <diff_file>`
+### `cc apply <diff_file>`
 Applies the diff file to the SQLite database inside a safe transaction (if one operation fails, all changes are rolled back). Adds a history entry for each changed item.
 
-### `component-cache list [--search <term>] [--format table|json|csv]`
+### `cc list [--search <term>] [--format table|json|csv]`
 Lists all components in the inventory database. The default table view groups components cleanly by `Type`, and sorts them by `Location` and `Quantity`.
 * **Filter by search term**: searches across MPN, supplier part number, manufacturer, description, and location.
 * **Output formats**: table (default), JSON, or CSV.
 * **Example**:
   ```bash
-  component-cache list --search "10uF"
+  cc list --search "10uF"
   ```
 
-### `component-cache manual <action> -m <mpn> [options] [-o diff.json]`
+### `cc manual <action> -m <mpn> [options] [-o diff.json]`
 Allows you to manually prepare inventory operations without a barcode image. Writes a diff file containing the request.
 * **Actions**: `increment`, `decrement`, `set`, `delete`
 * **Options**:
@@ -101,7 +115,7 @@ Allows you to manually prepare inventory operations without a barcode image. Wri
   * `-l`, `--loc`: Bin or Drawer storage location
 * **Example**:
   ```bash
-  component-cache manual increment --mpn "NE555DR" --qty 25 --loc "Bin B2" -o manual.json
+  cc manual increment --mpn "NE555DR" --qty 25 --loc "Bin B2" -o manual.json
   ```
 
 ---
