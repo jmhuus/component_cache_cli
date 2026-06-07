@@ -32,6 +32,16 @@ However, there are many other options on the market. As long as a scanner explic
 ### 1. Set Up Environment
 This project requires Python 3.8+ and standard developer tools.
 
+> [!IMPORTANT]
+> **System Dependency Requirement**
+>
+> The 2D barcode image scanning functionality (`cc scan`) relies on the system-level shared library `libdmtx` (via the `pylibdmtx` Python package). You must install it on your system:
+> - **Linux (Debian/Ubuntu)**: `sudo apt-get install libdmtx0`
+> - **macOS**: `brew install libdmtx`
+> - **Windows**: Download `libdmtx.dll` and place it in your `PATH`.
+>
+> *Note: If this library is missing, other CLI commands like `cc list`, `cc init`, `cc manual`, etc., will still function normally, but commands requiring image barcode decoding will fail.*
+
 ```bash
 # Create a virtual environment
 python3 -m venv .venv
