@@ -8,3 +8,6 @@ __pycache__/
 # Credentials
 .digikey_client_id
 .digikey_client_secret
+
+# Database
+inventory/

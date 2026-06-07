@@ -8,7 +8,7 @@ It manages the inventory locally using **SQLite** and operates through a **"diff
 
 ## Key Features
 
-1. **SQLite Database**: A local, single-file inventory database (`inventory.db`) stored right in your project root, allowing for easy backup, inspection, and queries.
+1. **SQLite Database**: A local, single-file inventory database (`inventory/inventory.db`) stored right in your project root, allowing for easy backup, inspection, and queries.
 2. **Modular Barcode Scanner**: Parses 2D DataMatrix barcode inputs from USB hardware scanners or images, and automatically extracts ECIA/ANSI MH10.8.2 data identifiers (Part Number, Quantity, Lot Code, etc.).
 3. **DigiKey API Integration & Auto-Categorization**: Missing product descriptions and manufacturer names are fetched automatically from the DigiKey API. Components are then smartly auto-categorized into `types` (e.g., Capacitor, Resistor, IC).
 4. **Diff File Workflow**: Every inventory change (additions, updates, increments, decrements, deletions) generates a readable JSON "diff file". Users can validate, modify, or enrich details (like description or physical bin location) before applying changes to the database.
@@ -50,7 +50,7 @@ source setup_env.sh
 ```
 
 ### 2. Initialize Database
-Create your local database file (`inventory.db`) and structure:
+Create your local database file (`inventory/inventory.db`) and structure:
 ```bash
 cc init
 ```
@@ -76,7 +76,7 @@ cc apply diff.json
 Component Cache exposes a CLI with the following commands:
 
 ### `cc init`
-Creates the SQLite `inventory.db` database and runs migrations to set up the `components` and `inventory_history` tables.
+Creates the SQLite `inventory/inventory.db` database and runs migrations to set up the `components` and `inventory_history` tables.
 
 ### `cc scan <image_paths>... [-o diff.json]`
 Scans one or more image files containing 2D DataMatrix barcodes. Decodes them and outputs a consolidated diff file.

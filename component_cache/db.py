@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
-DEFAULT_DB_NAME = "inventory.db"
+DEFAULT_DB_NAME = "inventory/inventory.db"
 
 def get_default_db_path() -> Path:
     """Returns the default SQLite database path located in the project root."""

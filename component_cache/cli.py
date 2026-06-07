@@ -244,7 +244,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--db",
-        help="Path to SQLite database file. Defaults to 'inventory.db' in the project root."
+        help="Path to SQLite database file. Defaults to 'inventory/inventory.db' in the project root."
     )
     
     subparsers = parser.add_subparsers(dest="command", required=True)
