@@ -3,25 +3,53 @@ import json
 import csv
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 import sqlite3
 
 from component_cache import db, scanner, diff_engine, lookup
 
-def print_table(rows: List[sqlite3.Row], headers: List[str], keys: List[str]) -> None:
+COMPACT_MAX_WIDTHS: Dict[str, int] = {
+    "mpn": 20,
+    "supplier_pn": 18,
+    "manufacturer": 16,
+    "description": 26,
+    "location": 12,
+}
+
+def _truncate_cell(value: str, max_width: Optional[int]) -> str:
+    """Truncates a table cell with '...' if it exceeds max_width."""
+    if max_width is None or len(value) <= max_width:
+        return value
+    if max_width <= 3:
+        return value[:max_width]
+    return value[:max_width - 3] + "..."
+
+def print_table(
+    rows: List[sqlite3.Row],
+    headers: List[str],
+    keys: List[str],
+    max_widths: Optional[Dict[str, int]] = None,
+) -> None:
     """Helper to print a cleanly aligned text table to stdout."""
     if not rows:
         print("No components found.")
         return
 
+    max_widths = max_widths or {}
+
     # Initialize column widths with header lengths
     widths = {key: len(header) for key, header in zip(keys, headers)}
     
-    # Update widths based on cell values
+    # Prepare cell values (applying optional truncation) and compute widths
+    formatted_rows = []
     for row in rows:
+        formatted_row = {}
         for key in keys:
-            val = str(row[key] if row[key] is not None else "")
+            raw_val = str(row[key] if row[key] is not None else "")
+            val = _truncate_cell(raw_val, max_widths.get(key))
+            formatted_row[key] = val
             widths[key] = max(widths[key], len(val))
+        formatted_rows.append(formatted_row)
             
     # Format and print header
     header_str = " | ".join(f"{headers[i]:<{widths[key]}}" for i, key in enumerate(keys))
@@ -29,8 +57,8 @@ def print_table(rows: List[sqlite3.Row], headers: List[str], keys: List[str]) ->
     print("-+-".join("-" * widths[key] for key in keys))
     
     # Print rows
-    for row in rows:
-        row_str = " | ".join(f"{str(row[key] if row[key] is not None else ''):<{widths[key]}}" for key in keys)
+    for formatted_row in formatted_rows:
+        row_str = " | ".join(f"{formatted_row[key]:<{widths[key]}}" for key in keys)
         print(row_str)
 
 def get_db_path(args: argparse.Namespace) -> Path:
@@ -183,9 +211,13 @@ def handle_list(args: argparse.Namespace) -> None:
                 for row in components:
                     writer.writerow(row)
         else: # table
-            headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Type", "Quantity", "Location"]
             keys = ["id", "mpn", "supplier_pn", "manufacturer", "description", "type", "quantity", "location"]
-            print_table(components, headers, keys)
+            if args.compact:
+                headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Type", "Qty", "Loc"]
+                print_table(components, headers, keys, max_widths=COMPACT_MAX_WIDTHS)
+            else:
+                headers = ["ID", "MPN", "Supplier PN", "Manufacturer", "Description", "Type", "Quantity", "Location"]
+                print_table(components, headers, keys)
     finally:
         conn.close()
 
@@ -322,6 +354,7 @@ def main() -> None:
     list_parser = subparsers.add_parser("list", help="List all components in the inventory database.")
     list_parser.add_argument("-s", "--search", help="Search term to filter components (searches MPN, Supplier PN, Manufacturer, Description, Location).")
     list_parser.add_argument("-f", "--format", choices=["table", "json", "csv"], default="table", help="Output format (default: table).")
+    list_parser.add_argument("-c", "--compact", action="store_true", help="Compact table output that truncates long fields (especially description) to fit narrower terminals.")
     
     # manual
     manual_parser = subparsers.add_parser("manual", help="Create a diff file manually for a component operation.")

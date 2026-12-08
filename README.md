@@ -129,13 +129,15 @@ Displays a terminal preview showing exactly what changes the diff file will appl
 ### `cc apply <diff_file>`
 Applies the diff file to the SQLite database inside a safe transaction (if one operation fails, all changes are rolled back). Adds a history entry for each changed item.
 
-### `cc list [--search <term>] [--format table|json|csv]`
+### `cc list [--search <term>] [--format table|json|csv] [--compact]`
 Lists all components in the inventory database. The default table view groups components cleanly by `Type`, and sorts them by `Location` and `Quantity`.
 * **Filter by search term**: searches across MPN, supplier part number, manufacturer, description, and location.
+* **Compact table (`-c` / `--compact`)**: drastically truncates long descriptions and caps wide text columns so the table fits comfortably in standard terminal widths without horizontal wrapping.
 * **Output formats**: table (default), JSON, or CSV.
-* **Example**:
+* **Examples**:
   ```bash
   cc list --search "10uF"
+  cc list -c
   ```
 
 ### `cc manual <action> -m <mpn> [options] [-o diff.json]`
