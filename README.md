@@ -105,6 +105,21 @@ Waits for input from a handheld USB 2D barcode scanner acting as a keyboard emul
   cc usb-scan -o scan_diff.json
   ```
 
+### `cc lookup [query] [--no-clear] [--no-banner] [--no-bell]`
+Read-only component lookup against the local inventory database — ideal for scanning component bags/containers to find their cache index (`ID`) and details without modifying inventory.
+* **Interactive USB Scanner Mode** (default when `query` is omitted): Continuously waits for scans from a USB 2D DataMatrix (or 1D) barcode scanner, displays the component's index in large block digits along with MPN, Supplier PN, Type, Manufacturer, Description, Quantity, and Location, tracks session progress, and flags duplicate scans. If a label is damaged and won't scan, press `/` + `Enter` to switch to a visible manual search prompt for a single query (supports partial MPN, Supplier PN, description, or `#ID`) and then automatically resumes scanner mode. Press `Enter` on an empty line or `Ctrl+C` to exit and view a session summary.
+* **One-Shot Lookup**: Pass a raw barcode string, full or partial MPN / Supplier PN / description, or numeric index (e.g. `#42` or `42`) directly on the command line. Multiple partial matches are displayed in a compact table with their indices.
+* **Examples**:
+  ```bash
+  # Continuous USB scanner lookup mode (for labeling containers)
+  cc lookup
+
+  # Look up a specific part by full or partial MPN, Supplier PN, or cache index
+  cc lookup GRM2165C2A182JA01D
+  cc lookup TPS542
+  cc lookup "#4"
+  ```
+
 ### `cc diff <diff_file>`
 Displays a terminal preview showing exactly what changes the diff file will apply to your inventory database. 
 * Green lines represent new components to add or positive quantity additions.

@@ -74,23 +74,77 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         
     return db_path
 
-def get_component_by_mpn(conn: sqlite3.Connection, mpn: str) -> Optional[sqlite3.Row]:
-    """Retrieves a component from the database by its Manufacturer Part Number (MPN)."""
-    if not mpn:
-        return None
+def get_component_by_id(conn: sqlite3.Connection, component_id: int) -> Optional[sqlite3.Row]:
+    """Retrieves a component from the database by its numeric ID (index)."""
     cursor = conn.execute(
-        "SELECT * FROM components WHERE mpn = ?;", (mpn.strip(),)
+        "SELECT * FROM components WHERE id = ?;", (component_id,)
     )
     return cursor.fetchone()
 
-def get_component_by_supplier_pn(conn: sqlite3.Connection, supplier_pn: str) -> Optional[sqlite3.Row]:
+def get_component_by_mpn(conn: sqlite3.Connection, mpn: str, case_insensitive: bool = False) -> Optional[sqlite3.Row]:
+    """Retrieves a component from the database by its Manufacturer Part Number (MPN)."""
+    if not mpn:
+        return None
+    if case_insensitive:
+        cursor = conn.execute(
+            "SELECT * FROM components WHERE LOWER(mpn) = LOWER(?);", (mpn.strip(),)
+        )
+    else:
+        cursor = conn.execute(
+            "SELECT * FROM components WHERE mpn = ?;", (mpn.strip(),)
+        )
+    return cursor.fetchone()
+
+def get_component_by_supplier_pn(conn: sqlite3.Connection, supplier_pn: str, case_insensitive: bool = False) -> Optional[sqlite3.Row]:
     """Retrieves a component from the database by its Supplier Part Number."""
     if not supplier_pn:
         return None
-    cursor = conn.execute(
-        "SELECT * FROM components WHERE supplier_pn = ?;", (supplier_pn.strip(),)
-    )
+    if case_insensitive:
+        cursor = conn.execute(
+            "SELECT * FROM components WHERE LOWER(supplier_pn) = LOWER(?);", (supplier_pn.strip(),)
+        )
+    else:
+        cursor = conn.execute(
+            "SELECT * FROM components WHERE supplier_pn = ?;", (supplier_pn.strip(),)
+        )
     return cursor.fetchone()
+
+def count_components(conn: sqlite3.Connection) -> int:
+    """Returns the total number of components in the database."""
+    cursor = conn.execute("SELECT COUNT(*) FROM components;")
+    return int(cursor.fetchone()[0])
+
+def search_components_partial(conn: sqlite3.Connection, term: str) -> List[sqlite3.Row]:
+    """
+    Searches components by partial (case-insensitive) match.
+    Prioritizes MPN and Supplier PN matches; falls back to Description and Manufacturer.
+    """
+    cleaned = term.strip()
+    if not cleaned:
+        return []
+    like_term = f"%{cleaned}%"
+
+    cursor = conn.execute(
+        """
+        SELECT * FROM components
+        WHERE mpn LIKE ? OR supplier_pn LIKE ?
+        ORDER BY id ASC;
+        """,
+        (like_term, like_term),
+    )
+    rows = cursor.fetchall()
+    if rows:
+        return rows
+
+    cursor = conn.execute(
+        """
+        SELECT * FROM components
+        WHERE description LIKE ? OR manufacturer LIKE ?
+        ORDER BY id ASC;
+        """,
+        (like_term, like_term),
+    )
+    return cursor.fetchall()
 
 def insert_component(
     conn: sqlite3.Connection,

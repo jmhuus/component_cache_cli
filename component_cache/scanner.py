@@ -5,20 +5,12 @@ from typing import Dict, List, Any, Optional
 from PIL import Image
 from pylibdmtx.pylibdmtx import decode as dmtx_decode
 
-def parse_barcode_text(raw_text: str) -> Dict[str, Any]:
+def sanitize_barcode_text(raw_text: str) -> str:
     """
-    Parses a raw barcode string (typically ANSI MH10.8.2 format) into structured component data.
-    
-    Digi-Key & Mouser 2D barcodes format:
-    Header: [)> + RS (0x1E) + "06" + GS (0x1D)
-    Fields: GS + DI + value
-    Trailer: RS + EOT (0x04)
+    Normalizes USB keyboard emulator escape sequences (e.g. F8/F9/F10/Up Arrow)
+    back into standard ANSI MH10.8.2 control characters (RS, GS, EOT).
     """
     text = raw_text.strip()
-    
-    # 0. Sanitize USB Keyboard Emulator Escape Sequences
-    # Handheld scanners often map RS/GS to F-keys (F8, F9, F10) or arrows.
-    # In terminal input, these appear as ANSI escape sequences or literal caret notation.
     escape_mappings = {
         '\x1b[20~': '\x1e', # F9 -> RS
         '^[[20~': '\x1e',
@@ -31,6 +23,18 @@ def parse_barcode_text(raw_text: str) -> Dict[str, Any]:
     }
     for esc, ctrl in escape_mappings.items():
         text = text.replace(esc, ctrl)
+    return text
+
+def parse_barcode_text(raw_text: str) -> Dict[str, Any]:
+    """
+    Parses a raw barcode string (typically ANSI MH10.8.2 format) into structured component data.
+    
+    Digi-Key & Mouser 2D barcodes format:
+    Header: [)> + RS (0x1E) + "06" + GS (0x1D)
+    Fields: GS + DI + value
+    Trailer: RS + EOT (0x04)
+    """
+    text = sanitize_barcode_text(raw_text)
     
     # 1. Strip standard headers
     # RS = \x1e, GS = \x1d

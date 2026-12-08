@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Optional
 import sqlite3
 
-from component_cache import db, scanner, diff_engine
+from component_cache import db, scanner, diff_engine, lookup
 
 def print_table(rows: List[sqlite3.Row], headers: List[str], keys: List[str]) -> None:
     """Helper to print a cleanly aligned text table to stdout."""
@@ -238,6 +238,54 @@ def handle_usb_scan(args: argparse.Namespace) -> None:
         print(f"Error executing USB scan: {e}", file=sys.stderr)
         sys.exit(1)
 
+def handle_lookup(args: argparse.Namespace) -> None:
+    db_path = get_db_path(args)
+
+    if not db_path.exists():
+        print(f"Database file {db_path} does not exist. Run 'init' first.", file=sys.stderr)
+        sys.exit(1)
+
+    conn = db.get_connection(db_path)
+    try:
+        if args.query:
+            matches, parsed, _ = lookup.lookup_components(conn, args.query)
+            use_color = sys.stdout.isatty()
+            if len(matches) == 1:
+                print(
+                    lookup.format_component_result(
+                        matches[0],
+                        use_color=use_color,
+                        show_banner=not args.no_banner,
+                    )
+                )
+            elif len(matches) > 1:
+                print(
+                    lookup.format_multiple_matches(
+                        matches,
+                        args.query,
+                        use_color=use_color,
+                    )
+                )
+            else:
+                print(
+                    lookup.format_not_found_result(
+                        parsed,
+                        args.query,
+                        use_color=use_color,
+                    )
+                )
+                sys.exit(1)
+        else:
+            lookup.run_interactive_lookup(
+                conn,
+                db_path,
+                clear_screen=not args.no_clear,
+                show_banner=not args.no_banner,
+                bell=not args.no_bell,
+            )
+    finally:
+        conn.close()
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Component Cache - Lightweight electronics inventory manager using 2D barcode scans and diffs."
@@ -290,6 +338,33 @@ def main() -> None:
     # usb-scan
     usb_parser = subparsers.add_parser("usb-scan", help="Wait for input from a USB handheld 2D DataMatrix barcode scanner.")
     usb_parser.add_argument("-o", "--output", default="diff.json", help="Output path for the generated diff file (default: diff.json).")
+
+    # lookup
+    lookup_parser = subparsers.add_parser(
+        "lookup",
+        help="Look up a component's cache index and details by scanning a barcode or entering an MPN/Supplier PN/#ID."
+    )
+    lookup_parser.add_argument(
+        "query",
+        nargs="?",
+        default=None,
+        help="Optional raw barcode string, MPN, Supplier PN, or #ID for a single lookup. Omit to start continuous USB scanner mode."
+    )
+    lookup_parser.add_argument(
+        "--no-clear",
+        action="store_true",
+        help="Do not clear the terminal between scans in interactive USB scanner mode."
+    )
+    lookup_parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Display a compact header instead of large block digits for the component index."
+    )
+    lookup_parser.add_argument(
+        "--no-bell",
+        action="store_true",
+        help="Disable the terminal bell alert when a scanned component is not found."
+    )
     
     args = parser.parse_args()
     
@@ -310,6 +385,8 @@ def main() -> None:
         handle_manual(args)
     elif args.command == "usb-scan":
         handle_usb_scan(args)
+    elif args.command == "lookup":
+        handle_lookup(args)
 
 if __name__ == "__main__":
     main()
